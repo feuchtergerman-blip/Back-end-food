@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\MenuController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\RestaurantController;
+use App\Http\Controllers\Api\CategoryController;
 
 /*
 |--------------------------------------------------------------------------
@@ -19,6 +20,9 @@ use App\Http\Controllers\Api\RestaurantController;
 // Ruta pública de inicio de sesión
 Route::post('/login', [AuthController::class, 'login']);
 
+// Categorías globales públicas (para CustomerMenu y RestaurantPanel)
+Route::get('/categories', [CategoryController::class, 'index']);
+
 // Rutas protegidas por autenticación Sanctum
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/user', [AuthController::class, 'userProfile']);
@@ -30,6 +34,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/restaurants', [RestaurantController::class, 'index']);
         Route::post('/restaurants', [RestaurantController::class, 'store']);
         Route::patch('/restaurants/{id}/status', [RestaurantController::class, 'toggleStatus']);
+
+        // Gestión maestra de categorías globales
+        Route::post('/categories', [CategoryController::class, 'store']);
+        Route::delete('/categories/{id}', [CategoryController::class, 'destroy']);
     });
     
     // Aquí podemos mover después las rutas de administración de platillos que requieren dueño o superadmin
@@ -49,3 +57,9 @@ Route::post('/restaurants/{restaurantId}/videos', [MenuController::class, 'uploa
 //Route::patch('/dishes/{id}/toggle-availability', [MenuController::class, 'toggleAvailability']);
 //Route::post('/restaurants/{restaurantId}/dishes', [MenuController::class, 'storeDish']);
 //Route::post('/restaurants/{restaurantId}/videos', [MenuController::class, 'uploadAndProcessVideo']);
+// Categorías y Tags propios del restaurante (persistentes)
+Route::post('/restaurants/{restaurantId}/categories', [CategoryController::class, 'storeForRestaurant']);
+Route::delete('/restaurants/{restaurantId}/categories/{id}', [CategoryController::class, 'destroyForRestaurant']);
+Route::get('/restaurants/{restaurantId}/tags', [MenuController::class, 'getRestaurantTags']);
+Route::post('/restaurants/{restaurantId}/tags', [MenuController::class, 'storeRestaurantTag']);
+Route::delete('/restaurants/{restaurantId}/tags/{tagId}', [MenuController::class, 'destroyRestaurantTag']);

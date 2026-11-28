@@ -7,6 +7,7 @@ use App\Models\Restaurant;
 use App\Models\Category;
 use App\Models\Dish;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\Process\Process;
 
 class MenuController extends Controller
@@ -18,79 +19,187 @@ class MenuController extends Controller
     {
         $query = Restaurant::with(['categories.dishes', 'dishes.category']);
 
-        if (is_numeric($identifier)) {
-            $restaurant = $query->where('id', $identifier)->first();
+        if (is_numeric($identifier)) {$restaurant = $query->where('id',$identifier)->first();
         } else {
-            $restaurant = $query->where('slug', $identifier)
+            $restaurant = $query->where('slug',$identifier)
                 ->where('is_active', true)
                 ->first();
         }
 
         if (!$restaurant) {
             return response()->json([
-                'error' => 'Restaurante no encontrado o inactivo'
+                'error' => 'Restaurant not found or inactive'
             ], 404);
         }
 
-        // Formatear platillos incluyendo el slug/nombre de categoría para filtros del comensal
         $dishes = $restaurant->dishes->map(function ($dish) {
             return [
-                'id'          => $dish->id,
-                'name'        => $dish->name,
-                'description' => $dish->description,
-                'price'       => $dish->price,
-                'available'   => (bool) $dish->available,
-                'video_url'   => $dish->video_url,
-                'tags'        => $dish->tags ?? [],
-                'category_id' => $dish->category_id,
-                'category'    => $dish->category ? $dish->category->slug ?? strtolower($dish->category->name) : 'all',
+                'id'            => $dish->id,
+                'name'          => $dish->name,
+                'description'   => $dish->description,
+                'price'         => $dish->price,
+                'available'     => (bool) $dish->available,
+                'video_url'     => $dish->video_url,
+                'tags'          => $dish->tags ?? [],
+                'category_id'   => $dish->category_id,
+                'category_name' => $dish->category ? $dish->category->name : null,
+                'category'      => $dish->category ? ($dish->category->slug ?? strtolower($dish->category->name)) : 'all',
             ];
         });
+
+        $globalAndLocalCategories = Category::whereNull('restaurant_id')
+            ->orWhere('restaurant_id', $restaurant->id)
+            ->orderBy('order', 'asc')
+            ->orderBy('id', 'asc')
+            ->get(['id', 'restaurant_id', 'name', 'slug', 'order']);
 
         return response()->json([
             'success'    => true,
             'restaurant' => $restaurant,
-            'categories' => $restaurant->categories,
+            'categories' => $globalAndLocalCategories,
             'dishes'     => $dishes,
         ]);
     }
 
     /**
-     * Registrar un nuevo platillo asegurando una categoría válida para este restaurante
+     * Listar tags persistentes del restaurante
      */
-    public function storeDish(Request $request, $restaurantId)
+    public function getRestaurantTags($restaurantId)
     {
-        $validated = $request->validate([
-            'category_id' => 'nullable',
-            'category_name' => 'nullable|string|max:100',
-            'name'        => 'required|string|max:255',
-            'description' => 'nullable|string',
-            'price'       => 'required|numeric|min:0',
-            'tags'        => 'nullable|array',
-            'video_url'   => 'nullable|string',
+        $tags = DB::table('restaurant_tags')
+            ->where('restaurant_id', $restaurantId)
+            ->orderBy('id', 'asc')
+            ->get(['id', 'name']);
+
+        return response()->json([
+            'status' => 'success',
+            'data'   => $tags,
+        ]);
+    }
+
+    /**
+     * Guardar un nuevo tag persistente para el restaurante
+     */
+    public function storeRestaurantTag(Request $request,$restaurantId)
+    {
+        $validated =$request->validate([
+            'name' => 'required|string|min:1|max:30',
         ]);
 
-        // Mapa de categorías base por índice (1..4) del selector del frontend
-        $defaultCategories = [
-            1 => ['name' => 'Burgers', 'slug' => 'burgers'],
-            2 => ['name' => 'Complementos', 'slug' => 'sides'],
-            3 => ['name' => 'Bebidas', 'slug' => 'drinks'],
-            4 => ['name' => 'Postres', 'slug' => 'desserts'],
-        ];
+        $cleanName = trim($validated['name']);
 
-        $catIndex = (int) ($request->input('category_id', 1));
-        $catMeta = $defaultCategories[$catIndex] ?? ['name' => 'Principales', 'slug' => 'burgers'];
+        $existing = DB::table('restaurant_tags')
+            ->where('restaurant_id', $restaurantId)
+            ->whereRaw('LOWER(name) = ?', [strtolower($cleanName)])
+            ->first();
 
-        // Buscar o crear la categoría aislada para este restaurant_id
-        $category = Category::firstOrCreate(
-            [
-                'restaurant_id' => $restaurantId,
-                'name'          => $catMeta['name'],
+        if ($existing) {
+            return response()->json([
+                'status' => 'success',
+                'data'   => $existing,
+            ], 200);
+        }
+
+        $id = DB::table('restaurant_tags')->insertGetId([
+            'restaurant_id' => $restaurantId,
+            'name'          => $cleanName,
+            'created_at'    => now(),
+            'updated_at'    => now(),
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'data'   => [
+                'id'   => $id,
+                'name' => $cleanName,
             ],
-            [
-                'slug' => $catMeta['slug'] . '-' . $restaurantId,
-            ]
-        );
+        ], 201);
+    }
+
+    /**
+     * Eliminar un tag guardado del restaurante
+     */
+    public function destroyRestaurantTag($restaurantId,$tagId)
+    {
+        DB::table('restaurant_tags')
+            ->where('restaurant_id', $restaurantId)
+            ->where('id', $tagId)
+            ->delete();
+
+        return response()->json([
+            'status'  => 'success',
+            'message' => 'Tag removed.',
+        ]);
+    }
+
+    /**
+     * Registrar un nuevo platillo y persistir sus tags en el catálogo del restaurante
+     */
+    public function storeDish(Request $request,$restaurantId)
+    {
+        $validated =$request->validate([
+            'category_id'   => 'nullable|integer',
+            'category_name' => 'nullable|string|max:100',
+            'name'          => 'required|string|max:255',
+            'description'   => 'nullable|string',
+            'price'         => 'required|numeric|min:0',
+            'tags'          => 'nullable|array|max:6',
+            'tags.*'        => 'string|min:1|max:30',
+            'video_url'     => 'nullable|string',
+        ]);
+
+        $category = null;
+        if (!empty($validated['category_id'])) {
+            $category = Category::find($validated['category_id']);
+        }
+
+        if (!$category) {$defaultCategories = [
+                1 => ['name' => 'Mains', 'slug' => 'mains'],
+                2 => ['name' => 'Sides', 'slug' => 'sides'],
+                3 => ['name' => 'Drinks', 'slug' => 'drinks'],
+                4 => ['name' => 'Desserts', 'slug' => 'desserts'],
+            ];
+
+            $catIndex = (int) ($request->input('category_id', 1));$catMeta = $defaultCategories[$catIndex] ?? ['name' => 'Mains', 'slug' => 'mains'];
+
+            $category = Category::firstOrCreate(
+                [
+                    'restaurant_id' => $restaurantId,
+                    'name'          => $catMeta['name'],
+                ],
+                [
+                    'slug' => $catMeta['slug'] . '-' .$restaurantId,
+                ]
+            );
+        }
+
+        $cleanTags = [];
+        if (!empty($validated['tags'])) {
+            $cleanTags = collect($validated['tags'])
+                ->map(function ($tag) {
+                    return trim($tag);
+                })
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            // Asegurar que cada tag usado quede guardado en restaurant_tags
+            foreach ($cleanTags as $tagName) {$exists = DB::table('restaurant_tags')
+                    ->where('restaurant_id', $restaurantId)
+                    ->whereRaw('LOWER(name) = ?', [strtolower($tagName)])
+                    ->exists();
+
+                if (!$exists) {
+                    DB::table('restaurant_tags')->insert([
+                        'restaurant_id' => $restaurantId,
+                        'name'          => $tagName,
+                        'created_at'    => now(),
+                        'updated_at'    => now(),
+                    ]);
+                }
+            }
+        }
 
         $dish = Dish::create([
             'restaurant_id' => $restaurantId,
@@ -99,13 +208,13 @@ class MenuController extends Controller
             'description'   => $validated['description'] ?? null,
             'price'         => $validated['price'],
             'available'     => true,
-            'tags'          => $validated['tags'] ?? [],
+            'tags'          => $cleanTags,
             'video_url'     => $validated['video_url'] ?? null,
         ]);
 
         return response()->json([
             'success' => true,
-            'message' => 'Platillo creado exitosamente',
+            'message' => 'Dish created successfully',
             'dish'    => $dish,
         ], 201);
     }
@@ -113,18 +222,17 @@ class MenuController extends Controller
     /**
      * Actualizar el estado de disponibilidad (stock) de un platillo en tiempo real
      */
-    public function toggleAvailability(Request $request, $restaurantId, $dishId = null)
+    public function toggleAvailability(Request $request, $restaurantId,$dishId = null)
     {
-        // Soporta llamada con 2 parámetros (/restaurants/{id}/dishes/{dishId}) o 1 parámetro (/dishes/{id}/toggle-availability)
         $targetDishId = $dishId ?? $restaurantId;
         $dish = Dish::find($targetDishId);
 
         if (!$dish) {
-            return response()->json(['error' => 'Platillo no encontrado'], 404);
+            return response()->json(['error' => 'Dish not found'], 404);
         }
 
         if ($request->has('available')) {
-            $dish->available = (bool) $request->input('available');
+            $dish->available = (bool)$request->input('available');
         } else {
             $dish->available = !$dish->available;
         }
@@ -133,7 +241,7 @@ class MenuController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Estado de disponibilidad actualizado',
+            'message' => 'Availability status updated',
             'dish'    => $dish,
         ]);
     }
@@ -141,55 +249,50 @@ class MenuController extends Controller
     /**
      * Eliminar un platillo del menú del restaurante
      */
-    public function destroyDish($restaurantId, $dishId)
+    public function destroyDish($restaurantId,$dishId)
     {
-        $dish = Dish::where('restaurant_id', $restaurantId)->where('id', $dishId)->first();
+        $dish = Dish::where('restaurant_id', $restaurantId)->where('id',$dishId)->first();
 
         if (!$dish) {
-            return response()->json(['error' => 'Platillo no encontrado'], 404);
+            return response()->json(['error' => 'Dish not found'], 404);
         }
 
         $dish->delete();
 
         return response()->json([
             'success' => true,
-            'message' => 'Platillo eliminado correctamente',
+            'message' => 'Dish deleted successfully',
         ]);
     }
 
     /**
      * Subir y procesar/optimizar video del platillo usando FFmpeg
      */
-    public function uploadAndProcessVideo(Request $request, $restaurantId)
+    public function uploadAndProcessVideo(Request $request,$restaurantId)
     {
         $request->validate([
-            'video'   => 'required|mimes:mp4,mov,avi,webm|max:102400', // Máx 100MB
+            'video'   => 'required|mimes:mp4,mov,avi,webm|max:102400',
             'dish_id' => 'required|exists:dishes,id',
         ]);
 
         $dish = Dish::findOrFail($request->dish_id);
 
-        $file = $request->file('video');
-        $extension = $file->getClientOriginalExtension() ?: 'mp4';
-        $filename = 'dish_' . $dish->id . '_' . time() . '.' . $extension;
-        $originalPath = $file->storeAs('temp', $filename, 'public');
+        $file = $request->file('video');$extension = $file->getClientOriginalExtension() ?: 'mp4';$filename = 'dish_' . $dish->id . '_' . time() . '.' . $extension;
+        $originalPath = $file->storeAs('temp',$filename, 'public');
 
-        $fullOriginalPath = storage_path('app/public/' . $originalPath);
-        $processedFilename = 'optimized_dish_' . $dish->id . '_' . time() . '.mp4';
-        $outputRelativePath = 'videos/' . $processedFilename;
-        $fullOutputPath = storage_path('app/public/' . $outputRelativePath);
+        $fullOriginalPath = storage_path('app/public/' .$originalPath);
+        $processedFilename = 'optimized_dish_' .$dish->id . '_' . time() . '.mp4';
+        $outputRelativePath = 'videos/' .$processedFilename;
+        $fullOutputPath = storage_path('app/public/' .$outputRelativePath);
 
         if (!file_exists(storage_path('app/public/videos'))) {
             mkdir(storage_path('app/public/videos'), 0755, true);
         }
 
-        // Verificar si ffmpeg está instalado en el sistema (Mac local o servidor Ubuntu)
         $ffmpegCheck = new Process(['which', 'ffmpeg']);
-        $ffmpegCheck->run();
-        $hasFfmpeg = $ffmpegCheck->isSuccessful() && trim($ffmpegCheck->getOutput()) !== '';
+        $ffmpegCheck->run();$hasFfmpeg = $ffmpegCheck->isSuccessful() && trim($ffmpegCheck->getOutput()) !== '';
 
-        if ($hasFfmpeg) {
-            $ffmpegCommand = [
+        if ($hasFfmpeg) {$ffmpegCommand = [
                 'ffmpeg',
                 '-y',
                 '-i', $fullOriginalPath,
@@ -204,8 +307,7 @@ class MenuController extends Controller
             ];
 
             $process = new Process($ffmpegCommand);
-            $process->setTimeout(300);
-            $process->run();
+            $process->setTimeout(300);$process->run();
 
             if (file_exists($fullOriginalPath)) {
                 unlink($fullOriginalPath);
@@ -214,20 +316,18 @@ class MenuController extends Controller
             if (!$process->isSuccessful()) {
                 return response()->json([
                     'success' => false,
-                    'error'   => 'Error al procesar el video con FFmpeg: ' . $process->getErrorOutput(),
+                    'error'   => 'Error processing video with FFmpeg: ' . $process->getErrorOutput(),
                 ], 500);
             }
         } else {
-            // Respaldo para Mac local si no hay ffmpeg instalado: mover directo a public/videos
-            rename($fullOriginalPath, $fullOutputPath);
+            rename($fullOriginalPath,$fullOutputPath);
         }
 
-        $dish->video_url = asset('storage/' . $outputRelativePath);
-        $dish->save();
+        $dish->video_url = asset('storage/' . $outputRelativePath);$dish->save();
 
         return response()->json([
             'success'   => true,
-            'message'   => $hasFfmpeg ? 'Video comprimido con FFmpeg' : 'Video guardado (sin compresión local)',
+            'message'   => $hasFfmpeg ? 'Video compressed with FFmpeg' : 'Video saved (no local compression)',
             'video_url' => $dish->video_url,
             'dish'      => $dish,
         ]);

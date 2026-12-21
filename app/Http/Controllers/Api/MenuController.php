@@ -40,6 +40,7 @@ class MenuController extends Controller
                 'price'         => $dish->price,
                 'available'     => (bool) $dish->available,
                 'video_url'     => $dish->video_url,
+                'gallery_urls' => $dish->gallery_urls ?? [],
                 'tags'          => $dish->tags ?? [],
                 'category_id'   => $dish->category_id,
                 'category_name' => $dish->category ? $dish->category->name : null,
@@ -53,13 +54,20 @@ class MenuController extends Controller
             ->orderBy('id', 'asc')
             ->get(['id', 'restaurant_id', 'name', 'slug', 'order']);
 
-        return response()->json([
-            'success'    => true,
-            'restaurant' => $restaurant,
-            'categories' => $globalAndLocalCategories,
-            'dishes'     => $dishes,
-        ]);
-    }
+            return response()->json([
+                'success'    => true,
+                'restaurant' => [
+                    'id'        => $restaurant->id,
+                    'name'      => $restaurant->name,
+                    'slug'      => $restaurant->slug,
+                    'plan'      => $restaurant->plan,
+                    'logo_url'  => $restaurant->logo_url,
+                    'is_active' => (bool) $restaurant->is_active,
+                ],
+                'categories' => $globalAndLocalCategories,
+                'dishes'     => $dishes,
+            ]);
+        }
 
     /**
      * Listar tags persistentes del restaurante
@@ -271,7 +279,12 @@ class MenuController extends Controller
     public function uploadAndProcessVideo(Request $request,$restaurantId)
     {
         $request->validate([
-            'video'   => 'required|mimes:mp4,mov,avi,webm|max:102400',
+            'video'   => [
+                'required',
+                'file',
+                'max:102400',
+                'mimetypes:video/mp4,video/quicktime,video/x-msvideo,video/webm,video/3gpp,application/octet-stream',
+            ],
             'dish_id' => 'required|exists:dishes,id',
         ]);
 
@@ -330,6 +343,37 @@ class MenuController extends Controller
             'message'   => $hasFfmpeg ? 'Video compressed with FFmpeg' : 'Video saved (no local compression)',
             'video_url' => $dish->video_url,
             'dish'      => $dish,
+        ]);
+    }
+
+    /**
+     * Subir galería de fotos (mínimo 3, máximo 6) para el carrusel del platillo
+     */
+    public function uploadDishPhotos(Request $request, $restaurantId, $dishId)
+    {
+        $request->validate([
+            'photos'   => 'required|array|min:3|max:6',
+            'photos.*' => 'required|image|mimes:jpg,jpeg,png,webp|max:5120',
+        ]);
+
+        $dish = Dish::where('restaurant_id', $restaurantId)
+            ->where('id', $dishId)
+            ->firstOrFail();
+
+        $urls = [];
+        foreach ($request->file('photos') as $file) {
+            $path = $file->store("dishes/{$dish->id}", 'public');
+            $urls[] = asset('storage/' . $path);
+        }
+
+        $dish->gallery_urls = $urls;
+        $dish->save();
+
+        return response()->json([
+            'success'      => true,
+            'message'      => 'Dish photos uploaded successfully',
+            'gallery_urls' => $dish->gallery_urls,
+            'dish'         => $dish,
         ]);
     }
 }

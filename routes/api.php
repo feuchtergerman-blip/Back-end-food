@@ -29,6 +29,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/my-restaurant', [RestaurantController::class, 'myRestaurant']);
 
+    // Logo del restaurante (Owner o SuperAdmin)
+    Route::post('/restaurants/{id}/logo', [RestaurantController::class, 'uploadLogo']);
+
     // Endpoints de Superadministrador (Multi-Tenant)
     Route::prefix('superadmin')->group(function () {
         Route::get('/restaurants', [RestaurantController::class, 'index']);
@@ -54,6 +57,7 @@ Route::patch('/restaurants/{restaurantId}/dishes/{dishId}', [MenuController::cla
 Route::delete('/restaurants/{restaurantId}/dishes/{dishId}', [MenuController::class, 'destroyDish']);
 Route::patch('/dishes/{id}/toggle-availability', [MenuController::class, 'toggleAvailability']);
 Route::post('/restaurants/{restaurantId}/videos', [MenuController::class, 'uploadAndProcessVideo']);
+Route::post('/restaurants/{restaurantId}/dishes/{dishId}/photos', [MenuController::class, 'uploadDishPhotos']);
 //Route::patch('/dishes/{id}/toggle-availability', [MenuController::class, 'toggleAvailability']);
 //Route::post('/restaurants/{restaurantId}/dishes', [MenuController::class, 'storeDish']);
 //Route::post('/restaurants/{restaurantId}/videos', [MenuController::class, 'uploadAndProcessVideo']);

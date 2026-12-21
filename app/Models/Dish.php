@@ -10,11 +10,12 @@ class Dish extends Model
 {
     protected $fillable = [
         'restaurant_id', 'category_id', 'name', 'description', 
-        'price', 'available', 'video_url', 'tags'
+        'price', 'available', 'video_url', 'gallery_urls', 'tags'
     ];
 
     protected $casts = [
         'tags' => 'array',
+        'gallery_urls' => 'array',
         'available' => 'boolean',
         'price' => 'decimal:2',
     ];

@@ -9,6 +9,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rules\File;
 
 class RestaurantController extends Controller
 {
@@ -132,8 +134,50 @@ class RestaurantController extends Controller
                 'name'      => $restaurant->name,
                 'slug'      => $restaurant->slug,
                 'plan'      => $restaurant->plan,
+                'logo_url'  => $restaurant->logo_url,
                 'is_active' => $restaurant->is_active,
             ],
         ]);
     }
+
+    public function uploadLogo(Request $request, $id)
+{
+    $user = $request->user();
+    $restaurant = Restaurant::findOrFail($id);
+
+    // Permitir solo a superadmin o al owner dueño de ese restaurante
+    $isSuperAdmin = in_array($user->role, ['superadmin', 'super_admin']);
+    if (!$isSuperAdmin && (int) $user->restaurant_id !== (int) $restaurant->id) {
+        return response()->json(['message' => 'No autorizado para modificar este restaurante.'], 403);
+    }
+
+    $validated = $request->validate([
+        'logo' => 'required|image|mimes:jpg,jpeg,png,webp|max:3072', // hasta 3MB
+    ]);
+
+    // Borrar logo anterior si estaba en storage local
+    if ($restaurant->logo_url && str_contains($restaurant->logo_url, '/storage/logos/')) {
+        $oldPath = str_replace(asset('storage/') . '/', '', $restaurant->logo_url);
+        Storage::disk('public')->delete($oldPath);
+    }
+
+    $path = $validated['logo']->store('logos', 'public');
+    $publicUrl = asset('storage/' . $path);
+
+    $restaurant->logo_url = $publicUrl;
+    $restaurant->save();
+
+    return response()->json([
+        'success'  => true,
+        'message'  => 'Logo actualizado correctamente.',
+        'logo_url' => $restaurant->logo_url,
+        'data'     => [
+            'id'       => $restaurant->id,
+            'name'     => $restaurant->name,
+            'slug'     => $restaurant->slug,
+            'plan'     => $restaurant->plan,
+            'logo_url' => $restaurant->logo_url,
+        ],
+    ]);
+  }
 }

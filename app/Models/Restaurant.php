@@ -10,7 +10,7 @@ class Restaurant extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['name', 'slug', 'owner_name', 'plan', 'is_active'];
+    protected $fillable = ['name', 'slug', 'owner_name', 'plan', 'logo_url', 'is_active'];
 
     public function categories(): HasMany
     {

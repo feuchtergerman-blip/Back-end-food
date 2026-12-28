@@ -53,6 +53,7 @@ Route::get('/restaurants/{identifier}/menu', [MenuController::class, 'showMenu']
 
 // Endpoints de administración del restaurante
 Route::post('/restaurants/{restaurantId}/dishes', [MenuController::class, 'storeDish']);
+Route::put('/restaurants/{restaurantId}/dishes/{dishId}', [MenuController::class, 'updateDish']);
 Route::patch('/restaurants/{restaurantId}/dishes/{dishId}', [MenuController::class, 'toggleAvailability']);
 Route::delete('/restaurants/{restaurantId}/dishes/{dishId}', [MenuController::class, 'destroyDish']);
 Route::patch('/dishes/{id}/toggle-availability', [MenuController::class, 'toggleAvailability']);

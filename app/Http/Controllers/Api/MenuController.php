@@ -228,6 +228,103 @@ class MenuController extends Controller
     }
 
     /**
+     * Actualizar un platillo completo (datos, categoría, disponibilidad y tags)
+     */
+    public function updateDish(Request $request, $restaurantId, $dishId)
+    {
+        $dish = Dish::where('restaurant_id', $restaurantId)
+            ->where('id', $dishId)
+            ->first();
+
+        if (!$dish) {
+            return response()->json(['error' => 'Dish not found'], 404);
+        }
+
+        $validated = $request->validate([
+            'category_id'   => 'nullable|integer',
+            'category_name' => 'nullable|string|max:100',
+            'name'          => 'required|string|max:255',
+            'description'   => 'nullable|string',
+            'price'         => 'required|numeric|min:0',
+            'available'     => 'nullable|boolean',
+            'tags'          => 'nullable|array|max:6',
+            'tags.*'        => 'string|min:1|max:30',
+        ]);
+
+        // Resolver categoría si viene category_id; si no, conservar la actual
+        $categoryId = $dish->category_id;
+        if (!empty($validated['category_id'])) {
+            $category = Category::find($validated['category_id']);
+            if ($category) {
+                $categoryId = $category->id;
+            }
+        }
+
+        // Normalizar tags y persistir los nuevos en restaurant_tags (igual que en storeDish)
+        $cleanTags = [];
+        if (array_key_exists('tags', $validated) && is_array($validated['tags'])) {
+            $cleanTags = collect($validated['tags'])
+                ->map(function ($tag) {
+                    return trim($tag);
+                })
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            foreach ($cleanTags as $tagName) {
+                $exists = DB::table('restaurant_tags')
+                    ->where('restaurant_id', $restaurantId)
+                    ->whereRaw('LOWER(name) = ?', [strtolower($tagName)])
+                    ->exists();
+
+                if (!$exists) {
+                    DB::table('restaurant_tags')->insert([
+                        'restaurant_id' => $restaurantId,
+                        'name'          => $tagName,
+                        'created_at'    => now(),
+                        'updated_at'    => now(),
+                    ]);
+                }
+            }
+        }
+
+        $dish->update([
+            'category_id' => $categoryId,
+            'name'        => $validated['name'],
+            'description' => $validated['description'] ?? null,
+            'price'       => $validated['price'],
+            'available'   => array_key_exists('available', $validated)
+                ? (bool) $validated['available']
+                : (bool) $dish->available,
+            'tags'        => $cleanTags,
+        ]);
+
+        $dish->load('category');
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Dish updated successfully',
+            'dish'    => [
+                'id'            => $dish->id,
+                'restaurant_id' => $dish->restaurant_id,
+                'category_id'   => $dish->category_id,
+                'category_name' => $dish->category ? $dish->category->name : null,
+                'category'      => $dish->category
+                    ? ($dish->category->slug ?? strtolower($dish->category->name))
+                    : 'all',
+                'name'          => $dish->name,
+                'description'   => $dish->description,
+                'price'         => $dish->price,
+                'available'     => (bool) $dish->available,
+                'video_url'     => $dish->video_url,
+                'gallery_urls'  => $dish->gallery_urls ?? [],
+                'tags'          => $dish->tags ?? [],
+            ],
+        ], 200);
+    }
+
+    /**
      * Actualizar el estado de disponibilidad (stock) de un platillo en tiempo real
      */
     public function toggleAvailability(Request $request, $restaurantId,$dishId = null)
